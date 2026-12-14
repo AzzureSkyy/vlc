@@ -367,8 +367,20 @@ int directx_va_Setup(vlc_va_t *va, directx_sys_t *dx_sys,
         surface_count += 2;
     }
 
+    unsigned frame_threads = 0;
     if ( avctx->active_thread_type & FF_THREAD_FRAME )
-        surface_count += avctx->thread_count;
+        frame_threads = avctx->thread_count;
+    surface_count += frame_threads;
+
+    /* With an internal pool, the pictures waiting in the vout (paused, seeking,
+     * buffering) hold decoder surfaces too. Make the pool as big as the vout
+     * pool the decoder pictures come from, so that va_pool_Get() never starves
+     * before decoder_NewPicture() blocks: a starved va_pool_Get() fails after
+     * 1s and libavcodec then stops the video decoding for good. */
+    dx_sys->internal_pool_extra = frame_threads + 8;
+    if (surface_count + dx_sys->internal_pool_extra > MAX_SURFACE_COUNT)
+        dx_sys->internal_pool_extra = surface_count < MAX_SURFACE_COUNT ?
+                                      MAX_SURFACE_COUNT - surface_count : 0;
 
     if (avctx->coded_width <= 0 || avctx->coded_height <= 0)
         return VLC_EGENERIC;
@@ -394,7 +406,8 @@ int directx_va_Setup(vlc_va_t *va, directx_sys_t *dx_sys,
         return err;
     if (dx_sys->can_extern_pool)
         return VLC_SUCCESS;
-    return va_pool_SetupSurfaces(va, &dx_sys->va_pool, surface_count);
+    return va_pool_SetupSurfaces(va, &dx_sys->va_pool,
+                                 surface_count + dx_sys->internal_pool_extra);
 }
 
 void directx_va_Close(vlc_va_t *va, directx_sys_t *dx_sys)

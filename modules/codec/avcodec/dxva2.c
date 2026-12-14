@@ -573,6 +573,8 @@ static int DxCreateVideoDecoder(vlc_va_t *va, int codec_id,
     directx_sys_t *sys = &va->sys->dx_sys;
     HRESULT hr;
 
+    surface_count += sys->internal_pool_extra;
+
     hr = IDirectXVideoDecoderService_CreateSurface(sys->d3ddec,
                                                          fmt->i_width,
                                                          fmt->i_height,

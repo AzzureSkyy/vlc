@@ -814,6 +814,8 @@ static int DxCreateDecoderSurfaces(vlc_va_t *va, int codec_id,
 
     if (!dx_sys->can_extern_pool)
     {
+        surface_count += dx_sys->internal_pool_extra;
+
         D3D11_TEXTURE2D_DESC texDesc;
         ZeroMemory(&texDesc, sizeof(texDesc));
         texDesc.Width = sys->textureWidth;

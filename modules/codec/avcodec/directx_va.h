@@ -56,6 +56,10 @@ typedef struct
     va_pool_t             va_pool;
     bool                  can_extern_pool;
 
+    /* extra surfaces allocated when the decoder cannot use the vout pool:
+     * each picture queued in the vout keeps one of the decoder surfaces */
+    unsigned              internal_pool_extra;
+
     /* for pre allocation */
     D3D_DecoderSurface     *hw_surface[MAX_SURFACE_COUNT];
 
