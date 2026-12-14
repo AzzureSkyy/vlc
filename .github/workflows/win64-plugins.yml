@@ -1,0 +1,66 @@
+name: VLC 3.0.24 win64 patched plugins
+
+on:
+  push:
+    branches: [ '3.0.24-fixes' ]
+  workflow_dispatch:
+
+jobs:
+  win64:
+    runs-on: ubuntu-latest
+    timeout-minutes: 340
+    container:
+      # same image and prebuilt contribs as the official 3.0.24 win64 CI
+      image: registry.videolan.org/vlc-debian-win64-3.0:20260820114402
+      options: --user root
+    env:
+      VLC_PREBUILT_CONTRIBS_URL: https://artifacts.videolan.org/vlc-3.0/win64/vlc-contrib-x86_64-w64-mingw32-910cc9cada6080dd777fbafb2ebdd0c24f702c30.tar.zst
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 12
+
+      - name: Build (release flags, prebuilt contribs, no installer)
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          ./extras/package/win32/build.sh -r -l -p -i none -a x86_64
+
+      - name: Collect patched plugins
+        run: |
+          mkdir -p out/plugins/codec out/plugins/gui out/plugins/access out/plugins/services_discovery
+          L=win64/modules/.libs
+          for p in codec/libavcodec_plugin codec/libd3d11va_plugin codec/libdxva2_plugin \
+                   gui/libqt_plugin access/liblibbluray_plugin \
+                   services_discovery/libwindrive_plugin; do
+            x86_64-w64-mingw32-strip --strip-unneeded -o out/plugins/$p.dll $L/$(basename $p).dll
+          done
+          sha256sum $(find out -name '*.dll') | tee out/SHA256SUMS
+          git log --oneline -10 > out/COMMITS
+          cp README-FIXES.md out/
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vlc-3.0.24-patched-plugins-win64
+          path: out/
+
+  installer:
+    needs: win64
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: vlc-3.0.24-patched-plugins-win64
+          path: patched
+
+      - name: Build the patch installer
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq nsis
+          sh extras/package/win32/patch-installer/build-installer.sh patched installer ${{ github.run_number }}
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vlc-3.0-patch-fixes-win64
+          path: installer/
