@@ -81,6 +81,10 @@ struct decoder_sys_t
     bool        b_direct_rendering;
     atomic_bool b_dr_failure;
 
+    /* hardware surface allocation failed in a libavcodec thread */
+    atomic_bool b_va_get_failed;
+    unsigned    i_va_recoveries;
+
     /* Hack to force display of still pictures */
     bool b_first_frame;
 
@@ -520,6 +524,8 @@ static int InitVideoDecCommon( decoder_t *p_dec )
     /* ***** libavcodec direct rendering ***** */
     p_sys->b_direct_rendering = false;
     atomic_init(&p_sys->b_dr_failure, false);
+    atomic_init(&p_sys->b_va_get_failed, false);
+    p_sys->i_va_recoveries = 0;
     if( var_CreateGetBool( p_dec, "avcodec-dr" ) &&
        (p_codec->capabilities & AV_CODEC_CAP_DR1) &&
         /* No idea why ... but this fixes flickering on some TSCC streams */
@@ -1101,6 +1107,32 @@ static int DecodeSidedata( decoder_t *p_dec, const AVFrame *frame, picture_t *p_
     return 0;
 }
 
+/* libavcodec reports ENOMEM when the hardware surface pool was temporarily
+ * exhausted (e.g. pictures held by the vout during a seek or a pause). That
+ * is not fatal: flush the decoder and restart from the next keyframe instead
+ * of disabling the video decoding for the rest of the stream.
+ * Must be called with the MT semaphore released. On success, it returns with
+ * the semaphore held, like when DecodeBlock() is entered. */
+#define VA_MAX_RECOVERIES 30
+static bool RecoverFromVaFailure( decoder_t *p_dec )
+{
+    decoder_sys_t *p_sys = p_dec->p_sys;
+
+    if( !atomic_exchange( &p_sys->b_va_get_failed, false ) )
+        return false;
+    if( ++p_sys->i_va_recoveries > VA_MAX_RECOVERIES )
+        return false;
+
+    msg_Warn( p_dec, "hardware surfaces exhausted, flushing the decoder (%u)",
+              p_sys->i_va_recoveries );
+
+    /* unblock the workers waiting for a picture before taking the semaphore */
+    decoder_AbortPictures( p_dec, true );
+    wait_mt( p_sys );
+    Flush( p_dec );
+    return true;
+}
+
 /*****************************************************************************
  * DecodeBlock: Called to decode one or more frames
  *****************************************************************************/
@@ -1246,7 +1278,9 @@ static picture_t *DecodeBlock( decoder_t *p_dec, block_t **pp_block, bool *error
             ret = avcodec_send_packet(p_context, pkt);
             if( ret != 0 && ret != AVERROR(EAGAIN) )
             {
-                if (ret == AVERROR(ENOMEM) || ret == AVERROR(EINVAL))
+                if (ret == AVERROR(ENOMEM) && RecoverFromVaFailure(p_dec))
+                    ;
+                else if (ret == AVERROR(ENOMEM) || ret == AVERROR(EINVAL))
                 {
                     msg_Err(p_dec, "avcodec_send_packet critical error");
                     *error = true;
@@ -1268,7 +1302,9 @@ static picture_t *DecodeBlock( decoder_t *p_dec, block_t **pp_block, bool *error
         ret = avcodec_receive_frame(p_context, frame);
         if( ret != 0 && ret != AVERROR(EAGAIN) )
         {
-            if (ret == AVERROR(ENOMEM) || ret == AVERROR(EINVAL))
+            if (ret == AVERROR(ENOMEM) && RecoverFromVaFailure(p_dec))
+                ;
+            else if (ret == AVERROR(ENOMEM) || ret == AVERROR(EINVAL))
             {
                 msg_Err(p_dec, "avcodec_receive_frame critical error");
                 *error = true;
@@ -1445,6 +1481,7 @@ static picture_t *DecodeBlock( decoder_t *p_dec, block_t **pp_block, bool *error
         if (i_pts > VLC_TICK_INVALID)
         {
             p_sys->b_first_frame = false;
+            p_sys->i_va_recoveries = 0;
             return p_pic;
         }
         else
@@ -1586,6 +1623,7 @@ static int lavc_va_GetFrame(struct AVCodecContext *ctx, AVFrame *frame,
     if (vlc_va_Get(va, pic, &frame->data[0]))
     {
         msg_Err(dec, "hardware acceleration picture allocation failed");
+        atomic_store(&dec->p_sys->b_va_get_failed, true);
         picture_Release(pic);
         return -1;
     }
