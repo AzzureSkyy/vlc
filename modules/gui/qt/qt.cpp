@@ -54,6 +54,9 @@
 
 #ifdef _WIN32 /* For static builds */
  #include <QtPlugin>
+ #include <QAbstractNativeEventFilter>
+ #include <QFont>
+ #include <windows.h>
 
  #ifdef QT_STATICPLUGIN
   Q_IMPORT_PLUGIN(QWindowsIntegrationPlugin)
@@ -542,6 +545,96 @@ static void Close( vlc_object_t *p_this )
     busy = false;
 }
 
+#ifdef _WIN32
+/* Qt 5.6 builds its default (SystemFont) font from the DEFAULT_GUI_FONT stock
+ * object, which is a fixed 8pt@96dpi font that Windows never scales. With a
+ * high DPI primary screen the conversion to points ends up with a ~3pt font,
+ * making every list, tree and panel using the default font unreadable while
+ * menus (using the non-client metrics) look fine.
+ * Use the user's message font instead, as a DPI independent point size (Qt
+ * converts it with the scaling of each screen), and keep it updated when the
+ * user changes the text size, the display scaling or the monitors. */
+typedef BOOL (WINAPI *SystemParametersInfoForDpiFn)( UINT, UINT, PVOID, UINT, UINT );
+
+static bool ApplyWindowsMessageFont( void )
+{
+    /* The Vista+ structure (with iPaddedBorderWidth) is required by
+     * SystemParametersInfoForDpi, even when building for older targets. */
+    struct
+    {
+        NONCLIENTMETRICSW ncm;
+#if WINVER < 0x0600
+        int iPaddedBorderWidth;
+#endif
+    } metrics;
+    NONCLIENTMETRICSW &ncm = metrics.ncm;
+    const LOGFONTW &lf = ncm.lfMessageFont;
+    qreal pointSize = 0.;
+
+    /* Windows 10 1607+: metrics at 96 DPI do not depend on the system DPI of
+     * this process, which is stale after a scaling change until sign-out. */
+    HMODULE user32 = GetModuleHandleW( L"user32.dll" );
+    SystemParametersInfoForDpiFn spiForDpi = user32 == NULL ? NULL :
+        (SystemParametersInfoForDpiFn)(void *)GetProcAddress( user32, "SystemParametersInfoForDpi" );
+    memset( &metrics, 0, sizeof(metrics) );
+    ncm.cbSize = sizeof(metrics);
+    if( spiForDpi != NULL &&
+        spiForDpi( SPI_GETNONCLIENTMETRICS, sizeof(metrics), &metrics, 0, 96 ) &&
+        lf.lfHeight != 0 )
+        pointSize = qAbs( lf.lfHeight ) * 72.0 / 96;
+    else
+    {
+        memset( &metrics, 0, sizeof(metrics) );
+        ncm.cbSize = sizeof(metrics);
+        if( !SystemParametersInfoW( SPI_GETNONCLIENTMETRICS, sizeof(metrics), &metrics, 0 ) )
+        {
+            /* Windows XP only accepts the legacy structure size */
+            memset( &metrics, 0, sizeof(metrics) );
+            ncm.cbSize = offsetof( NONCLIENTMETRICSW, lfMessageFont ) + sizeof(LOGFONTW);
+            if( !SystemParametersInfoW( SPI_GETNONCLIENTMETRICS, ncm.cbSize, &metrics, 0 ) )
+                return false;
+        }
+
+        HDC hdc = GetDC( NULL );
+        if( hdc == NULL )
+            return false;
+        const int dpi = GetDeviceCaps( hdc, LOGPIXELSY );
+        ReleaseDC( NULL, hdc );
+        if( dpi <= 0 || lf.lfHeight == 0 )
+            return false;
+        pointSize = qAbs( lf.lfHeight ) * 72.0 / dpi;
+    }
+
+    if( pointSize < 6.0 || pointSize > 72.0 )
+        return false;
+
+    QFont font = QApplication::font();
+    const QString family = QString::fromWCharArray( lf.lfFaceName );
+    if( !family.isEmpty() )
+        font.setFamily( family );
+    font.setPointSizeF( pointSize );
+    if( font != QApplication::font() )
+        QApplication::setFont( font );
+    return true;
+}
+
+class WindowsFontFilter : public QAbstractNativeEventFilter
+{
+public:
+    bool nativeEventFilter( const QByteArray &, void *message, long * ) Q_DECL_OVERRIDE
+    {
+        const MSG *msg = static_cast<const MSG *>( message );
+        /* Not all text size changes are notified with an SPI_ value, and
+         * applying an unchanged font is a no-op. */
+        if( msg->message == WM_SETTINGCHANGE ||
+            msg->message == WM_DISPLAYCHANGE ||
+            msg->message == 0x02E0 /* WM_DPICHANGED */ )
+            ApplyWindowsMessageFont();
+        return false;
+    }
+};
+#endif
+
 static void *ThreadPlatform( void *obj, char *platform_name )
 {
     intf_thread_t *p_intf = (intf_thread_t *)obj;
@@ -571,6 +664,13 @@ static void *ThreadPlatform( void *obj, char *platform_name )
 
     /* Start the QApplication here */
     QVLCApp app( argc, argv );
+
+#ifdef _WIN32
+    if( !ApplyWindowsMessageFont() )
+        msg_Warn( p_intf, "could not read the Windows message font" );
+    WindowsFontFilter fontFilter;
+    app.installNativeEventFilter( &fontFilter );
+#endif
 
     /* Set application direction to locale direction,
      * necessary for  RTL locales */
