@@ -33,6 +33,7 @@
 #include "components/playlist/vlc_model.hpp"
 
 #include <QWidget>
+#include <QFont>
 #include <QModelIndexList>
 
 #include <vlc_playlist.h> /* playlist_item_t */
@@ -74,6 +75,7 @@ public:
 protected:
     VLCModel *model;
     void wheelEvent( QWheelEvent *e ) Q_DECL_OVERRIDE;
+    void changeEvent( QEvent *e ) Q_DECL_OVERRIDE;
     bool popup( const QPoint &point );
 
 private:
@@ -99,7 +101,11 @@ private:
     void createIconView();
     void createListView();
     void createCoverView();
+    /* Font size offset of the views relative to the application font */
+    int i_zoom;
+    QFont appFont;
     void updateZoom( int i_zoom );
+    void applyFont();
     virtual bool eventFilter ( QObject * watched, QEvent * event ) Q_DECL_OVERRIDE;
 
     /* Wait spinner */

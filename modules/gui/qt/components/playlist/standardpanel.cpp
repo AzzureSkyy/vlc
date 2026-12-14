@@ -97,6 +97,7 @@ StandardPLPanel::StandardPLPanel( PlaylistWidget *_parent,
     treeView    = NULL;
     listView    = NULL;
     picFlowView = NULL;
+    currentView = NULL;
 
     currentRootIndexPLId  = -1;
     lastActivatedPLItemId     = -1;
@@ -112,9 +113,8 @@ StandardPLPanel::StandardPLPanel( PlaylistWidget *_parent,
     /* Saved Settings */
     int i_savedViewMode = getSettings()->value( "Playlist/view-mode", TREE_VIEW ).toInt();
 
-    QFont font = QApplication::font();
-    font.setPointSize( font.pointSize() + getSettings()->value( "Playlist/zoom", 0 ).toInt() );
-    model->setData( QModelIndex(), font, Qt::FontRole );
+    i_zoom = getSettings()->value( "Playlist/zoom", 0 ).toInt();
+    applyFont();
 
     showView( i_savedViewMode );
 
@@ -134,9 +134,7 @@ StandardPLPanel::~StandardPLPanel()
     if( treeView )
         getSettings()->setValue( "headerStateV2", treeView->header()->saveState() );
     getSettings()->setValue( "view-mode", currentViewIndex() );
-    getSettings()->setValue( "zoom",
-                model->data( QModelIndex(), Qt::FontRole ).value<QFont>().pointSize()
-                - QApplication::font().pointSize() );
+    getSettings()->setValue( "zoom", i_zoom );
     getSettings()->endGroup();
 }
 
@@ -684,12 +682,30 @@ void StandardPLPanel::createTreeView()
 
 void StandardPLPanel::updateZoom( int i )
 {
-    QVariant fontdata = model->data( QModelIndex(), Qt::FontRole );
-    QFont font = fontdata.value<QFont>();
-    font.setPointSize( font.pointSize() + i );
-    if ( font.pointSize() < 5 - QApplication::font().pointSize() ) return;
-    if ( font.pointSize() > 3 + QApplication::font().pointSize() ) return;
+    const int zoom = i_zoom + i;
+    if( zoom > 3 || QApplication::font().pointSizeF() + zoom < 5. ) return;
+    i_zoom = zoom;
+    applyFont();
+}
+
+void StandardPLPanel::applyFont()
+{
+    appFont = QApplication::font();
+    QFont font = appFont;
+    if( font.pointSizeF() > 0. )
+        font.setPointSizeF( qMax( 5., font.pointSizeF() + i_zoom ) );
     model->setData( QModelIndex(), font, Qt::FontRole );
+    if( currentView )
+        currentView->doItemsLayout();
+}
+
+void StandardPLPanel::changeEvent( QEvent *event )
+{
+    /* Follow the application font, e.g. when the Windows text size or display
+     * scaling changes while running, keeping the user's zoom */
+    if( event->type() == QEvent::FontChange && QApplication::font() != appFont )
+        applyFont();
+    QWidget::changeEvent( event );
 }
 
 void StandardPLPanel::showView( int i_view )
