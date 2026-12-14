@@ -1868,6 +1868,18 @@ no_reuse:
     if (!can_hwaccel)
         return swfmt;
 
+    /* Don't reconfigure the vout for each hardware format only to have
+     * vlc_va_New() refuse it afterwards: each attempt recreates the video
+     * output (and converters), which is slow and breaks Blu-ray menus. */
+    if (!p_sys->b_hardware_only)
+    {
+        char *modlist = var_InheritString(p_dec, "avcodec-hw");
+        bool hw_disabled = modlist != NULL && !strcmp(modlist, "none");
+        free(modlist);
+        if (hw_disabled)
+            return swfmt;
+    }
+
 #if (LIBAVCODEC_VERSION_MICRO >= 100) && !(LIBAVCODEC_VERSION_CHECK(57, 83, 101))
     if (p_context->active_thread_type)
     {
