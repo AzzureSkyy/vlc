@@ -122,6 +122,8 @@ libqt_plugin_la_SOURCES = \
 	gui/qt/components/playlist/playlist.hpp \
 	gui/qt/components/playlist/selector.cpp \
 	gui/qt/components/playlist/selector.hpp \
+	gui/qt/components/playlist/folder_watcher.cpp \
+	gui/qt/components/playlist/folder_watcher.hpp \
 	gui/qt/components/playlist/sorting.h \
 	gui/qt/components/sout/profile_selector.cpp \
 	gui/qt/components/sout/profile_selector.hpp \

@@ -38,6 +38,7 @@
 #include <QObject>
 #include <QEvent>
 class QSignalMapper;
+class PlaylistFolderWatcher;
 
 enum { NORMAL,    /* loop: 0, repeat: 0 */
        REPEAT_ONE,/* loop: 0, repeat: 1 */
@@ -293,6 +294,7 @@ private:
     InputManager            *im;
     input_thread_t          *p_input;
     intf_thread_t           *p_intf;
+    PlaylistFolderWatcher   *folderWatcher;
     QVLCBool random, repeat, loop;
     QVLCFloat volume;
     QVLCBool mute;

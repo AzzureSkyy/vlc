@@ -29,6 +29,7 @@
 
 #include "input_manager.hpp"
 #include "recents.hpp"
+#include "components/playlist/folder_watcher.hpp"
 
 #include <vlc_actions.h>           /* ACTION_ID */
 #include <vlc_url.h>            /* vlc_uri_decode */
@@ -1008,10 +1009,17 @@ MainInputManager::MainInputManager( intf_thread_t *_p_intf )
     /* Warn our embedded IM about input changes */
     connect( this, &MainInputManager::inputChanged,
              im, &InputManager::inputChangedHandler, Qt::DirectConnection );
+
+    /* Pick up the files that appear in the folders added to the playlist */
+    int folderRefresh = var_InheritInteger( p_intf, "qt-folder-refresh" );
+    folderWatcher = folderRefresh > 0
+                  ? new PlaylistFolderWatcher( p_intf, folderRefresh ) : NULL;
 }
 
 MainInputManager::~MainInputManager()
 {
+    delete folderWatcher;
+
     if( p_input )
     {
        vlc_object_release( p_input );
